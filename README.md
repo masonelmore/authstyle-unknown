@@ -7,6 +7,7 @@ Reproduction and documentation for a bug in Go's [`golang.org/x/oauth2`][oauth2]
 - [The Problem](#the-problem)
 - [Background](#background)
 - [Reproduction](#reproduction)
+- [Potential Fixes](#potential-fixes)
 - [Links](#links)
 
 ## The Problem
@@ -29,7 +30,7 @@ if err != nil && needsAuthStyleProbe {
 }
 ```
 
-The probe works correctly when the provider rejects the wrong auth style without side effects: the first attempt fails harmlessly, the second succeeds, and the style is cached for future requests.
+The probe works correctly when the provider rejects the wrong auth style without consuming the authorization code: the first attempt fails harmlessly, the second succeeds, and the style is cached for future requests.
 
 The bug surfaces when:
 
@@ -71,6 +72,61 @@ Exchange error: oauth2: "invalid_grant" "Authorization code has already been red
 
 The mock returns "signing key not configured" on the first request (header auth) and "code already redeemed" on the second (params fallback).
 Only the second error reaches the caller.
+
+## Potential Fixes
+
+Approaches for `RetrieveToken` when both probe attempts fail:
+
+### 1. Join both errors
+
+Use `errors.Join` so the caller sees both.
+The function is in an `internal` package, so the error format isn't part of the public API.
+This is what [#786][issue-786] suggests.
+
+```diff
+ token, err := doTokenRoundTrip(ctx, req)
+ if err != nil && needsAuthStyleProbe {
++    headerErr := err
+     authStyle = AuthStyleInParams
+     req, _ = newTokenRequest(tokenURL, clientID, clientSecret, v, authStyle)
+     token, err = doTokenRoundTrip(ctx, req)
++    if err != nil {
++        return nil, errors.Join(headerErr, err)
++    }
+ }
+```
+
+### 2. Wrap the first error with fallback context
+
+Return both errors wrapped with context about the probe sequence.
+Both use `%w` (supported since Go 1.20), so `errors.Is`/`errors.As` can reach either error's chain.
+
+```diff
+ token, err := doTokenRoundTrip(ctx, req)
+ if err != nil && needsAuthStyleProbe {
++    headerErr := err
+     authStyle = AuthStyleInParams
+     req, _ = newTokenRequest(tokenURL, clientID, clientSecret, v, authStyle)
+     token, err = doTokenRoundTrip(ctx, req)
++    if err != nil {
++        return nil, fmt.Errorf("auth style probe failed: header: %w; params: %w", headerErr, err)
++    }
+ }
+```
+
+### Downstream impact
+
+Both approaches change the error that flows through `oauth2.Exchange()` to callers.
+`RetrieveToken` is in an `internal` package, so the error format isn't a public API contract, but callers may rely on it in practice.
+
+- **`err.Error()` string**: Changes with both approaches.
+- **`errors.As(err, &oauth2.RetrieveError{})`**: Currently unwraps to the second error's `RetrieveError`. With either fix, it unwraps to the first (real) error instead. This is the point, but it's a behavior change for anyone keying on the fallback response.
+- **Approach 2**: Both errors are wrapped with `%w` (multiple `%w` supported since Go 1.20; the library requires Go 1.25), so `errors.Is`/`errors.As` can reach either error's chain.
+
+### 3. Remove auto-detection entirely
+
+Require callers to set `AuthStyle` explicitly.
+This would be a breaking change, but [#718][issue-718] and [#535][issue-535] show other problems caused by the probe.
 
 ## Links
 
