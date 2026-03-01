@@ -50,7 +50,7 @@ Configuration errors are most likely during initial setup, which is when users n
 A mock token endpoint and `oauth2.Exchange()` call that demonstrates the bug.
 
 ```bash
-go run .
+cd mock-test && go run .
 ```
 
 Output:
