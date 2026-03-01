@@ -6,6 +6,7 @@ Reproduction and documentation for a bug in Go's [`golang.org/x/oauth2`][oauth2]
 
 - [The Problem](#the-problem)
 - [Background](#background)
+- [Reproduction](#reproduction)
 - [Links](#links)
 
 ## The Problem
@@ -51,6 +52,25 @@ A [request to set `AuthStyle` explicitly][issue-535] on the library's Azure endp
 That's correct for style detection, but it doesn't address the error swallowing when the correctly-styled request fails for other reasons.
 
 See [journal.md](journal.md) for a first-person account of debugging this.
+
+## Reproduction
+
+A mock token endpoint and `oauth2.Exchange()` call that demonstrates the bug.
+
+```bash
+go run .
+```
+
+Output:
+
+```text
+-> Request 1: credentials in Authorization header
+-> Request 2: credentials in form params (probe fallback)
+Exchange error: oauth2: "invalid_grant" "Authorization code has already been redeemed"
+```
+
+The mock returns "signing key not configured" on the first request (header auth) and "code already redeemed" on the second (params fallback).
+Only the second error reaches the caller.
 
 ## Links
 
