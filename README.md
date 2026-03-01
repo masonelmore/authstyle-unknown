@@ -1,13 +1,14 @@
 # authstyle-unknown
 
-Reproduction and documentation for a bug in Go's [`golang.org/x/oauth2`][oauth2] library where the `AuthStyleUnknown` probe swallows the real error when the first token request fails due to a configuration problem.
+Reproduction of a bug in Go's [`golang.org/x/oauth2`][oauth2] library.
+When `AuthStyleUnknown` triggers the auth style probe, the first token request's error is silently discarded.
 
 ## Table of Contents
 
 - [The Problem](#the-problem)
-- [Background](#background)
 - [Reproduction](#reproduction)
 - [Potential Fixes](#potential-fixes)
+- [Background](#background)
 - [Links](#links)
 
 ## The Problem
@@ -42,17 +43,7 @@ The bug surfaces when:
 
 The caller sees a misleading error (e.g., "code already redeemed") instead of the actual problem (e.g., "missing signing key").
 
-## Background
-
-This was discovered while configuring SSO for [Portainer][portainer-oauth] with Microsoft Entra ID.
-The token request failed due to a missing signing key in the app registration (AADSTS50146), but the only error surfaced in Portainer's logs was that the authorization code had already been redeemed (AADSTS54005).
-
-The Portainer team shipped an `AuthStyle` [configuration option][portainer-pr] as a workaround, allowing users to skip the probe entirely.
-
-A [request to set `AuthStyle` explicitly][issue-535] on the library's Azure endpoint was closed as not planned, since Entra ID supports both header and params auth per [RFC 6749](https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1).
-That's correct for style detection, but it doesn't address the error swallowing when the correctly-styled request fails for other reasons.
-
-See [journal.md](journal.md) for a first-person account of debugging this.
+Configuration errors are most likely during initial setup, which is when users need clear error messages the most, and when this bug is most likely to bite.
 
 ## Reproduction
 
@@ -80,7 +71,6 @@ Approaches for `RetrieveToken` when both probe attempts fail:
 ### 1. Join both errors
 
 Use `errors.Join` so the caller sees both.
-The function is in an `internal` package, so the error format isn't part of the public API.
 This is what [#786][issue-786] suggests.
 
 ```diff
@@ -91,7 +81,7 @@ This is what [#786][issue-786] suggests.
      req, _ = newTokenRequest(tokenURL, clientID, clientSecret, v, authStyle)
      token, err = doTokenRoundTrip(ctx, req)
 +    if err != nil {
-+        return nil, errors.Join(headerErr, err)
++        err = errors.Join(headerErr, err)
 +    }
  }
 ```
@@ -99,7 +89,6 @@ This is what [#786][issue-786] suggests.
 ### 2. Wrap the first error with fallback context
 
 Return both errors wrapped with context about the probe sequence.
-Both use `%w` (supported since Go 1.20), so `errors.Is`/`errors.As` can reach either error's chain.
 
 ```diff
  token, err := doTokenRoundTrip(ctx, req)
@@ -109,7 +98,7 @@ Both use `%w` (supported since Go 1.20), so `errors.Is`/`errors.As` can reach ei
      req, _ = newTokenRequest(tokenURL, clientID, clientSecret, v, authStyle)
      token, err = doTokenRoundTrip(ctx, req)
 +    if err != nil {
-+        return nil, fmt.Errorf("auth style probe failed: header: %w; params: %w", headerErr, err)
++        err = fmt.Errorf("auth style probe failed: header: %w; params: %w", headerErr, err)
 +    }
  }
 ```
@@ -117,16 +106,26 @@ Both use `%w` (supported since Go 1.20), so `errors.Is`/`errors.As` can reach ei
 ### Downstream impact
 
 Both approaches change the error that flows through `oauth2.Exchange()` to callers.
-`RetrieveToken` is in an `internal` package, so the error format isn't a public API contract, but callers may rely on it in practice.
 
 - **`err.Error()` string**: Changes with both approaches.
 - **`errors.As(err, &oauth2.RetrieveError{})`**: Currently unwraps to the second error's `RetrieveError`. With either fix, it unwraps to the first (real) error instead. This is the point, but it's a behavior change for anyone keying on the fallback response.
-- **Approach 2**: Both errors are wrapped with `%w` (multiple `%w` supported since Go 1.20; the library requires Go 1.25), so `errors.Is`/`errors.As` can reach either error's chain.
 
 ### 3. Remove auto-detection entirely
 
 Require callers to set `AuthStyle` explicitly.
 This would be a breaking change, but [#718][issue-718] and [#535][issue-535] show other problems caused by the probe.
+
+## Background
+
+This was discovered while configuring SSO for [Portainer][portainer-oauth] with Microsoft Entra ID.
+The token request failed due to a missing signing key in the app registration (AADSTS50146), but the only error surfaced in Portainer's logs was that the authorization code had already been redeemed (AADSTS54005).
+
+The Portainer team shipped an `AuthStyle` [configuration option][portainer-pr] as a workaround, allowing users to skip the probe entirely.
+
+A [request to set `AuthStyle` explicitly][issue-535] on the library's Azure endpoint was closed as not planned, since Entra ID supports both header and params auth per [RFC 6749](https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1).
+That's correct for style detection, but it doesn't address the error swallowing when the correctly-styled request fails for other reasons.
+
+See [journal.md](journal.md) for a first-person account of debugging this.
 
 ## Links
 

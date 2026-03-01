@@ -23,3 +23,4 @@ This project is on GitHub (not GitLab). Use `gh` CLI, not `glab`.
 
 - When linking to source code on GitHub, use a release tag or commit SHA, not `master` or `develop`.
 - When explaining edge cases or bugs, lead with a numbered step-by-step sequence. Prose supports the sequence, not the other way around.
+- When proposing code changes to upstream projects, match their existing code style (e.g., single-return vs early-return, error handling patterns).
