@@ -47,13 +47,16 @@ Configuration errors are most likely during initial setup, which is when users n
 
 ## Reproduction
 
-A mock token endpoint and `oauth2.Exchange()` call that demonstrates the bug.
+Two self-contained reproductions, each in their own directory:
+
+- **[`mock-test/`](mock-test/)**: Mock token endpoint, no external dependencies.
+- **[`entra-test/`](entra-test/)**: Live reproduction against Microsoft Entra ID. Requires an Azure account and OpenTofu. See [`entra-test/README.md`](entra-test/README.md) for setup.
+
+Quick demo with the mock:
 
 ```bash
 cd mock-test && go run .
 ```
-
-Output:
 
 ```text
 -> Request 1: credentials in Authorization header

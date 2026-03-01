@@ -1,0 +1,6 @@
+entra-test/.env
+entra-test/.terraform/
+entra-test/entra-test
+entra-test/terraform.tfstate
+entra-test/terraform.tfstate.backup
+mock-test/mock-test
